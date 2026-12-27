@@ -1,0 +1,7 @@
+out/
+.idea/
+*.class
+.vscode/
+Thumbs.db
+.DS_Store
+images/
