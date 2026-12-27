@@ -31,12 +31,9 @@ import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import lesson06.common.ImageSupport;
+import lesson06.common.ImageUtils;
 
-/**
- * Окно клиента: выбор картинки, предпросмотр и отправка на сервер.
- * Чтение файла и сеть выполняются в фоновых потоках, интерфейс не подвисает.
- */
+// Окно клиента: выбор картинки, предпросмотр и отправка на сервер.
 public class ClientFrame extends JFrame {
     private static final int PREVIEW_WIDTH = 480;
     private static final int PREVIEW_HEIGHT = 340;
@@ -154,11 +151,7 @@ public class ClientFrame extends JFrame {
         loadPreview(file.toPath());
     }
 
-    /**
-     * Читает и уменьшает картинку в фоновом потоке, а результат показывает
-     * в EDT. Если пользователь успел выбрать другой файл, старый результат
-     * игнорируется.
-     */
+    // Читаем и масштабируем картинку в фоне, чтобы окно не подвисало на больших файлах.
     private void loadPreview(Path path) {
         final int request = ++previewRequest;
         selectedFile = null;
@@ -175,14 +168,14 @@ public class ClientFrame extends JFrame {
                     throw new IOException("Файл не является изображением поддерживаемого формата (PNG, JPG, GIF, BMP)");
                 }
                 long size = Files.size(path);
-                BufferedImage preview = ImageSupport.scaleToFit(image, PREVIEW_WIDTH - 20, PREVIEW_HEIGHT - 20);
+                BufferedImage preview = ImageUtils.scaleToFit(image, PREVIEW_WIDTH - 20, PREVIEW_HEIGHT - 20);
                 return new Preview(preview, image.getWidth(), image.getHeight(), size);
             }
 
             @Override
             protected void done() {
                 if (request != previewRequest) {
-                    return;
+                    return; // пользователь уже выбрал другой файл
                 }
                 setCursor(Cursor.getDefaultCursor());
                 try {
@@ -191,7 +184,7 @@ public class ClientFrame extends JFrame {
                     previewLabel.setIcon(new ImageIcon(preview.image));
                     previewLabel.setText(null);
                     fileInfoLabel.setText(path.getFileName() + " · " + preview.width + "×" + preview.height
-                            + " · " + ImageSupport.formatSize(preview.size));
+                            + " · " + ImageUtils.formatSize(preview.size));
                     fileInfoLabel.setToolTipText(path.toAbsolutePath().toString());
                     sendButton.setEnabled(!sending);
                     setStatus("Файл выбран. Можно отправлять.", STATUS_SUCCESS);
@@ -288,7 +281,6 @@ public class ClientFrame extends JFrame {
                 return port;
             }
         } catch (NumberFormatException ignored) {
-            // вернём -1 ниже
         }
         return -1;
     }
@@ -318,7 +310,6 @@ public class ClientFrame extends JFrame {
         return message != null && !message.trim().isEmpty() ? message : cause.toString();
     }
 
-    /** Результат чтения и подготовки предпросмотра. */
     private static final class Preview {
         final BufferedImage image;
         final int width;

@@ -4,14 +4,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import lesson06.common.Protocol;
 
-/**
- * Урок 6, задача 1: отправка картинки.
- *
- * <p>Клиент: окно Swing для выбора картинки, предпросмотра и отправки
- * на сервер (задача 2). Запуск:
- * {@code java -cp out lesson06.task1.Main [хост [порт]]}.
- * По умолчанию — {@code 127.0.0.1:8888}.</p>
- */
+// Клиент: java -cp out lesson06.task1.Main [хост [порт]]
 public final class Main {
     private Main() {
     }
@@ -38,7 +31,6 @@ public final class Main {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {
-                // оставляем стандартный вид Swing
             }
             new ClientFrame(serverHost, serverPort).setVisible(true);
         });

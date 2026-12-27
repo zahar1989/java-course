@@ -6,15 +6,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 /**
- * Общие настройки и передача байт для протокола клиента и сервера.
- *
- * <p>Одно TCP-соединение — одна картинка:</p>
- * <ol>
- *   <li>клиент отправляет имя и размер файла;</li>
- *   <li>сервер отвечает READY (можно передавать) или ERROR (причина);</li>
- *   <li>клиент передаёт ровно size байт;</li>
- *   <li>сервер отвечает OK (новое имя файла) или ERROR (причина).</li>
- * </ol>
+ * Константы протокола и копирование файла.
+ * Одно соединение — одна картинка:
+ * заголовок (имя, размер) -> READY/ERROR -> байты файла -> OK/ERROR.
  */
 public final class Protocol {
     public static final int DEFAULT_PORT = 8888;
@@ -28,11 +22,6 @@ public final class Protocol {
     private Protocol() {
     }
 
-    /**
-     * Копирует ровно {@code size} байт из {@code in} в {@code out}.
-     * После файла в соединении может идти другое сообщение, поэтому
-     * читать «до конца потока» нельзя.
-     */
     public static void copyExactly(InputStream in, OutputStream out, long size) throws IOException {
         if (size < 0) {
             throw new IllegalArgumentException("Отрицательный размер: " + size);

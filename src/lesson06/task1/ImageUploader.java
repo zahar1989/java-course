@@ -10,13 +10,10 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import lesson06.common.ImageSupport;
+import lesson06.common.ImageUtils;
 import lesson06.common.Protocol;
 
-/**
- * Отправка одного файла на сервер. Не зависит от Swing, поэтому
- * вызывается из фонового потока.
- */
+// Отправка файла на сервер. Возвращает имя, под которым сервер его сохранил.
 public final class ImageUploader {
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 60_000;
@@ -24,10 +21,6 @@ public final class ImageUploader {
     private ImageUploader() {
     }
 
-    /**
-     * Отправляет файл и возвращает имя, под которым сервер его сохранил.
-     * Если сервер отказал или сеть недоступна, бросает IOException.
-     */
     public static String upload(String host, int port, Path file) throws IOException {
         if (host == null || host.trim().isEmpty()) {
             throw new IOException("Не указан адрес сервера");
@@ -44,7 +37,7 @@ public final class ImageUploader {
         }
         if (size > Protocol.MAX_IMAGE_SIZE) {
             throw new IOException("Файл слишком большой: максимум "
-                    + ImageSupport.formatSize(Protocol.MAX_IMAGE_SIZE));
+                    + ImageUtils.formatSize(Protocol.MAX_IMAGE_SIZE));
         }
 
         try (Socket socket = new Socket()) {
@@ -66,13 +59,13 @@ public final class ImageUploader {
                 throw new IOException(message);
             }
 
-            // 3. Байты файла — ровно size штук.
+            // 3. Ровно size байт файла.
             try (InputStream fileIn = new BufferedInputStream(Files.newInputStream(file))) {
                 Protocol.copyExactly(fileIn, out, size);
             }
             out.flush();
 
-            // 4. Результат сохранения: новое имя файла или причина отказа.
+            // 4. Результат: новое имя файла или причина отказа.
             status = in.readUTF();
             message = in.readUTF();
             if (!Protocol.OK.equals(status)) {

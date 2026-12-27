@@ -8,13 +8,10 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.file.Path;
-import lesson06.common.ImageSupport;
+import lesson06.common.ImageUtils;
 import lesson06.common.Protocol;
 
-/**
- * Обслуживает одного клиента в отдельном потоке: читает заголовок,
- * принимает файл через {@link ImageStorage} и отправляет ответ.
- */
+// Обработка одного клиента: заголовок, приём файла, ответ.
 final class ClientHandler implements Runnable {
     private static final int READ_TIMEOUT_MS = 60_000;
 
@@ -60,24 +57,19 @@ final class ClientHandler implements Runnable {
                 Path saved = storage.save(in, size);
                 sendStatus(out, Protocol.OK, saved.getFileName().toString());
                 listener.onImageSaved(saved);
-            } catch (EOFException e) {
-                listener.onClientError("Клиент " + remote + " оборвал передачу: файл пришёл не полностью");
-                try {
-                    sendStatus(out, Protocol.ERROR, "Файл передан не полностью");
-                } catch (IOException ignored) {
-                    // клиент уже отключился
-                }
             } catch (IOException e) {
-                String message = e.getMessage() != null ? e.getMessage() : "Не удалось сохранить файл";
+                String message = e instanceof EOFException ? "Файл передан не полностью" : e.getMessage();
+                if (message == null || message.trim().isEmpty()) {
+                    message = "Не удалось сохранить файл";
+                }
                 try {
                     sendStatus(out, Protocol.ERROR, message);
                 } catch (IOException ignored) {
-                    // клиент уже отключился
                 }
                 listener.onClientError("Клиент " + remote + " (файл " + fileName + "): " + message);
             }
         } catch (IOException e) {
-            listener.onClientError("Ошибка при обслуживании клиента " + remote + ": " + e.getMessage());
+            listener.onClientError("Клиент " + remote + ": " + e.getMessage());
         }
     }
 
@@ -90,7 +82,7 @@ final class ClientHandler implements Runnable {
         }
         if (size > Protocol.MAX_IMAGE_SIZE) {
             return "Файл слишком большой: максимум "
-                    + ImageSupport.formatSize(Protocol.MAX_IMAGE_SIZE);
+                    + ImageUtils.formatSize(Protocol.MAX_IMAGE_SIZE);
         }
         return null;
     }

@@ -5,16 +5,10 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.util.Locale;
 
-/**
- * Вспомогательные методы для работы с изображениями и размерами файлов.
- */
-public final class ImageSupport {
-    private ImageSupport() {
+public final class ImageUtils {
+    private ImageUtils() {
     }
 
-    /**
-     * Размер файла в понятном виде: «512 Б», «1.5 КБ», «2.3 МБ».
-     */
     public static String formatSize(long bytes) {
         if (bytes < 1024) {
             return bytes + " Б";
@@ -30,14 +24,7 @@ public final class ImageSupport {
         return String.format(Locale.ROOT, "%.2f ГБ", mb / 1024.0);
     }
 
-    /**
-     * Уменьшает картинку под размеры maxWidth x maxHeight с сохранением
-     * пропорций. Маленькие изображения не увеличиваются.
-     */
     public static BufferedImage scaleToFit(BufferedImage source, int maxWidth, int maxHeight) {
-        if (source == null) {
-            throw new IllegalArgumentException("source == null");
-        }
         if (maxWidth <= 0 || maxHeight <= 0) {
             throw new IllegalArgumentException("Некорректные размеры: " + maxWidth + "x" + maxHeight);
         }

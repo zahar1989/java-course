@@ -7,14 +7,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import lesson06.common.Protocol;
 
-/**
- * Урок 6, задача 2: сервер приёма картинок.
- *
- * <p>Сервер: окно Swing со списком принятых изображений и их просмотром.
- * Запуск: {@code java -cp out lesson06.task2.Main [порт]}.
- * Порт по умолчанию — 8888, папка для файлов — {@code images} в текущем
- * каталоге (создаётся автоматически).</p>
- */
+// Сервер: java -cp out lesson06.task2.Main [порт]
 public final class Main {
     private Main() {
     }
@@ -39,7 +32,6 @@ public final class Main {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {
-                // оставляем стандартный вид Swing
             }
             try {
                 ImageStorage storage = new ImageStorage(Paths.get("images"));

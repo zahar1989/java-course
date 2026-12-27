@@ -11,7 +11,7 @@ import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
 
-/** Окно просмотра выбранной картинки. */
+// Отдельное окно с выбранной картинкой.
 public class ImageViewerFrame extends JFrame {
     public ImageViewerFrame(Path file, BufferedImage image, int cascadeIndex) {
         super("Просмотр: " + file.getFileName() + " (" + image.getWidth() + "×" + image.getHeight() + ")");

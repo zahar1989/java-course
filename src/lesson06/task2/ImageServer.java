@@ -7,34 +7,16 @@ import java.net.Socket;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 
-/**
- * Многопоточный TCP-сервер приёма изображений.
- *
- * <p>Отдельный поток ждёт подключения в {@code accept()}, а каждый клиент
- * обслуживается своей задачей в пуле потоков — несколько клиентов могут
- * отправлять файлы одновременно.</p>
- */
+// Принимает подключения в отдельном потоке, клиентов обслуживает пул потоков.
 public class ImageServer implements AutoCloseable {
-    /** События сервера; вызываются из фоновых потоков. */
     public interface Listener {
         void onImageSaved(Path file);
 
         void onClientError(String message);
     }
 
-    private static final Listener NO_OP_LISTENER = new Listener() {
-        @Override
-        public void onImageSaved(Path file) {
-        }
-
-        @Override
-        public void onClientError(String message) {
-        }
-    };
-
-    private final int requestedPort;
+    private final int port;
     private final ImageStorage storage;
     private final Listener listener;
     private final ExecutorService clients = Executors.newCachedThreadPool(r -> {
@@ -47,24 +29,15 @@ public class ImageServer implements AutoCloseable {
     private volatile boolean running;
     private Thread acceptThread;
 
-    /**
-     * @param port     порт для прослушивания; {@code 0} — любой свободный порт
-     * @param storage  хранилище принятых файлов
-     * @param listener слушатель событий; может быть {@code null}
-     */
     public ImageServer(int port, ImageStorage storage, Listener listener) {
         if (port < 0 || port > 65535) {
             throw new IllegalArgumentException("Некорректный порт: " + port);
         }
-        if (storage == null) {
-            throw new IllegalArgumentException("storage == null");
-        }
-        this.requestedPort = port;
+        this.port = port;
         this.storage = storage;
-        this.listener = listener != null ? listener : NO_OP_LISTENER;
+        this.listener = listener;
     }
 
-    /** Занимает порт и запускает фоновый поток приёма подключений. */
     public void start() throws IOException {
         if (running) {
             throw new IllegalStateException("Сервер уже запущен");
@@ -72,12 +45,11 @@ public class ImageServer implements AutoCloseable {
         ServerSocket socket = new ServerSocket();
         try {
             socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(requestedPort));
+            socket.bind(new InetSocketAddress(port));
         } catch (IOException e) {
             try {
                 socket.close();
             } catch (IOException ignored) {
-                // нечего закрывать
             }
             throw e;
         }
@@ -90,54 +62,32 @@ public class ImageServer implements AutoCloseable {
 
     private void acceptClients() {
         while (running) {
-            Socket socket;
             try {
-                socket = serverSocket.accept();
+                Socket socket = serverSocket.accept();
+                clients.execute(new ClientHandler(socket, storage, listener));
             } catch (IOException e) {
                 if (running) {
                     listener.onClientError("Ошибка сервера: " + e.getMessage());
                 }
                 break;
             }
-            try {
-                clients.execute(new ClientHandler(socket, storage, listener));
-            } catch (RejectedExecutionException e) {
-                try {
-                    socket.close();
-                } catch (IOException ignored) {
-                    // сервер уже останавливается
-                }
-            }
         }
     }
 
-    /** Фактический порт сервера (удобно при запуске с портом {@code 0}). */
     public int getPort() {
         ServerSocket socket = serverSocket;
-        return socket != null ? socket.getLocalPort() : requestedPort;
+        return socket != null ? socket.getLocalPort() : port;
     }
 
-    public ImageStorage getStorage() {
-        return storage;
-    }
-
-    public boolean isRunning() {
-        return running;
-    }
-
-    /** Останавливает сервер: закрывает слушающий сокет и пул потоков. */
     @Override
     public void close() {
         running = false;
-        ServerSocket socket = serverSocket;
-        if (socket != null) {
+        if (serverSocket != null) {
             try {
-                socket.close();
+                serverSocket.close();
             } catch (IOException ignored) {
-                // уже закрыт
             }
         }
-        clients.shutdownNow();
         Thread thread = acceptThread;
         if (thread != null && thread != Thread.currentThread()) {
             try {
@@ -146,5 +96,6 @@ public class ImageServer implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
+        clients.shutdownNow();
     }
 }

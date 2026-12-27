@@ -24,12 +24,9 @@ import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
-import lesson06.common.ImageSupport;
+import lesson06.common.ImageUtils;
 
-/**
- * Окно сервера: показывает список файлов папки {@code images} и открывает
- * выбранную картинку в новом окне.
- */
+// Окно сервера: список файлов из images и просмотр выбранной картинки.
 public class ServerFrame extends JFrame implements ImageServer.Listener {
     private static final Color STATUS_NORMAL = new Color(0x33, 0x33, 0x33);
     private static final Color STATUS_ERROR = new Color(0xB0, 0x1C, 0x1C);
@@ -80,7 +77,7 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         add(scrollPane, BorderLayout.CENTER);
         add(statusLabel, BorderLayout.SOUTH);
 
-        loadExistingImages();
+        loadImages();
 
         fileList.addListSelectionListener(e -> {
             if (e.getValueIsAdjusting() || updatingList) {
@@ -110,7 +107,6 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         setLocationRelativeTo(null);
     }
 
-    /** Запускает сервер на указанном порту. */
     public void startServer(int port) throws IOException {
         if (server != null) {
             throw new IllegalStateException("Сервер уже запущен");
@@ -123,7 +119,7 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
                 + " · папка: " + storage.getImagesDir(), false);
     }
 
-    private void loadExistingImages() throws IOException {
+    private void loadImages() throws IOException {
         List<Path> images = storage.listImages();
         updatingList = true;
         try {
@@ -134,10 +130,10 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         } finally {
             updatingList = false;
         }
-        updateCount();
+        countLabel.setText("Файлов: " + listModel.size());
     }
 
-    /** Вызывается из потока-обработчика клиента, поэтому обновляем список в EDT. */
+    // Вызывается из потока обработчика клиента, поэтому список обновляем в EDT.
     @Override
     public void onImageSaved(final Path file) {
         SwingUtilities.invokeLater(() -> {
@@ -150,13 +146,12 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
                 updatingList = false;
             }
             fileList.ensureIndexIsVisible(0);
-            updateCount();
+            countLabel.setText("Файлов: " + listModel.size());
 
             String sizeText = "";
             try {
-                sizeText = " (" + ImageSupport.formatSize(Files.size(file)) + ")";
+                sizeText = " (" + ImageUtils.formatSize(Files.size(file)) + ")";
             } catch (IOException ignored) {
-                // файл уже сохранён, размер не обязателен
             }
             setStatus("Принят новый файл: " + name + sizeText, false);
         });
@@ -167,19 +162,12 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         SwingUtilities.invokeLater(() -> setStatus(message, true));
     }
 
-    private void updateCount() {
-        countLabel.setText("Файлов: " + listModel.size());
-    }
-
     private void setStatus(String text, boolean error) {
         statusLabel.setText(text);
         statusLabel.setForeground(error ? STATUS_ERROR : STATUS_NORMAL);
     }
 
-    /**
-     * Читает картинку в фоновом потоке, чтобы большой файл не подвешивал
-     * интерфейс, и открывает окно просмотра в EDT.
-     */
+    // Читаем картинку в фоне, чтобы большой файл не подвешивал интерфейс.
     private void openViewer(String name) {
         final Path file = storage.getImagesDir().resolve(name);
         final int request = ++viewerRequest;

@@ -14,35 +14,23 @@ import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
-import lesson06.common.ImageSupport;
+import lesson06.common.ImageUtils;
 import lesson06.common.Protocol;
 
-/**
- * Папка {@code images} с принятыми картинками.
- *
- * <p>Файл сначала пишется во временную подпапку {@code images/.incoming},
- * проверяется через ImageIO и только потом переносится в {@code images}
- * под новым именем с временной меткой. Поэтому недокачанные и битые файлы
- * в список сервера не попадают.</p>
- */
+// Хранилище картинок: временный файл в .incoming, проверка и перенос в images.
 public class ImageStorage {
     private static final DateTimeFormatter NAME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss-SSS");
 
     private final Path imagesDir;
     private final Path incomingDir;
-    private final AtomicLong sequence = new AtomicLong();
+    private long counter;
 
-    /** Создаёт {@code images} и {@code images/.incoming}, чистит старые временные файлы. */
     public ImageStorage(Path imagesDir) throws IOException {
-        if (imagesDir == null) {
-            throw new IllegalArgumentException("imagesDir == null");
-        }
         this.imagesDir = imagesDir.toAbsolutePath().normalize();
         this.incomingDir = this.imagesDir.resolve(".incoming");
         Files.createDirectories(this.imagesDir);
@@ -60,26 +48,18 @@ public class ImageStorage {
                 try {
                     Files.deleteIfExists(path);
                 } catch (IOException ignored) {
-                    // не мешает запуску сервера
                 }
             });
         }
     }
 
-    /**
-     * Принимает ровно {@code size} байт, проверяет, что это изображение,
-     * и сохраняет его под новым именем вида {@code 2026-12-24_15-30-45-123_1.png}.
-     * Имя от клиента в пути не используется — новое имя генерирует сервер.
-     *
-     * @return путь к сохранённому файлу
-     */
     public Path save(InputStream data, long size) throws IOException {
         if (size <= 0) {
             throw new IOException("Файл пуст");
         }
         if (size > Protocol.MAX_IMAGE_SIZE) {
             throw new IOException("Файл слишком большой: максимум "
-                    + ImageSupport.formatSize(Protocol.MAX_IMAGE_SIZE));
+                    + ImageUtils.formatSize(Protocol.MAX_IMAGE_SIZE));
         }
 
         Path temp = Files.createTempFile(incomingDir, "upload-", ".part");
@@ -106,7 +86,6 @@ public class ImageStorage {
         }
     }
 
-    /** Все файлы папки {@code images} (без {@code .incoming}), сначала новые. */
     public List<Path> listImages() throws IOException {
         List<Path> result = new ArrayList<>();
         try (Stream<Path> files = Files.list(imagesDir)) {
@@ -125,10 +104,7 @@ public class ImageStorage {
         }
     }
 
-    /**
-     * Проверяет, что файл читается как изображение, и возвращает расширение
-     * по формату из содержимого (а не по имени от клиента).
-     */
+    // Формат определяется по содержимому, а не по имени файла от клиента.
     private static String imageExtension(Path file) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(file.toFile())) {
             if (input == null) {
@@ -148,12 +124,10 @@ public class ImageStorage {
                 if ("jpeg".equals(format) || "jpg".equals(format)) {
                     return ".jpg";
                 }
-                if ("png".equals(format) || "gif".equals(format)
-                        || "bmp".equals(format) || "wbmp".equals(format)) {
+                if ("png".equals(format) || "gif".equals(format) || "bmp".equals(format)) {
                     return "." + format;
                 }
-                String safeFormat = format.replaceAll("[^a-z0-9]", "");
-                return safeFormat.isEmpty() ? null : "." + safeFormat;
+                return null;
             } catch (IOException | RuntimeException e) {
                 throw new IOException("Не удалось прочитать изображение: " + e.getMessage(), e);
             } finally {
@@ -164,8 +138,7 @@ public class ImageStorage {
 
     private synchronized Path nextImagePath(String extension) {
         while (true) {
-            String baseName = LocalDateTime.now().format(NAME_FORMAT)
-                    + "_" + sequence.incrementAndGet();
+            String baseName = LocalDateTime.now().format(NAME_FORMAT) + "_" + (++counter);
             Path candidate = imagesDir.resolve(baseName + extension);
             if (!Files.exists(candidate)) {
                 return candidate;
