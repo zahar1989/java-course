@@ -2,6 +2,7 @@ package lesson06.task1;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import lesson06.common.Protocol;
 
 /**
  * Урок 6, задача 1: отправка картинки.
@@ -26,23 +27,20 @@ public final class Main {
                 return;
             }
             if (port < 1 || port > 65535) {
-                System.err.println("Порт должен быть в диапазоне 1–65535: " + port);
+                System.err.println("Порт должен быть от 1 до 65535: " + port);
                 return;
             }
         }
-        final String defaultHost = host;
-        final int defaultPort = port;
+        final String serverHost = host;
+        final int serverPort = port;
 
-        SwingUtilities.invokeLater(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-                } catch (Exception ignored) {
-                    // используем стандартный вид Swing
-                }
-                new ClientFrame(defaultHost, defaultPort).setVisible(true);
+        SwingUtilities.invokeLater(() -> {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {
+                // оставляем стандартный вид Swing
             }
+            new ClientFrame(serverHost, serverPort).setVisible(true);
         });
     }
 }

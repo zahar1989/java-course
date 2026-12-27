@@ -5,6 +5,7 @@ import java.nio.file.Paths;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import lesson06.common.Protocol;
 
 /**
  * Урок 6, задача 2: сервер приёма картинок.
@@ -19,7 +20,7 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        final int port;
+        int port = Protocol.DEFAULT_PORT;
         if (args.length > 0) {
             try {
                 port = Integer.parseInt(args[0]);
@@ -28,32 +29,28 @@ public final class Main {
                 return;
             }
             if (port < 1 || port > 65535) {
-                System.err.println("Порт должен быть в диапазоне 1–65535: " + port);
+                System.err.println("Порт должен быть от 1 до 65535: " + port);
                 return;
             }
-        } else {
-            port = Protocol.DEFAULT_PORT;
         }
+        final int serverPort = port;
 
-        SwingUtilities.invokeLater(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-                } catch (Exception ignored) {
-                    // используем стандартный вид Swing
-                }
-                try {
-                    ImageStorage storage = new ImageStorage(Paths.get("images"));
-                    ServerFrame frame = new ServerFrame(storage);
-                    frame.startServer(port);
-                    frame.setVisible(true);
-                } catch (IOException e) {
-                    JOptionPane.showMessageDialog(null,
-                            "Не удалось запустить сервер на порту " + port + ":\n" + e.getMessage(),
-                            "Ошибка запуска", JOptionPane.ERROR_MESSAGE);
-                    System.exit(1);
-                }
+        SwingUtilities.invokeLater(() -> {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {
+                // оставляем стандартный вид Swing
+            }
+            try {
+                ImageStorage storage = new ImageStorage(Paths.get("images"));
+                ServerFrame frame = new ServerFrame(storage);
+                frame.startServer(serverPort);
+                frame.setVisible(true);
+            } catch (IOException e) {
+                JOptionPane.showMessageDialog(null,
+                        "Не удалось запустить сервер на порту " + serverPort + ":\n" + e.getMessage(),
+                        "Ошибка запуска", JOptionPane.ERROR_MESSAGE);
+                System.exit(1);
             }
         });
     }

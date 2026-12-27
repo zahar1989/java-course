@@ -6,8 +6,6 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -33,17 +31,13 @@ import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import lesson06.common.ImageSupport;
 
 /**
  * Окно клиента: выбор картинки, предпросмотр и отправка на сервер.
- *
- * <p>Сеть работает в фоновом потоке ({@link SwingWorker}), поэтому во время
- * отправки интерфейс не зависает. Все обращения к компонентам Swing
- * выполняются в потоке диспетчеризации событий (EDT).</p>
+ * Чтение файла и сеть выполняются в фоновых потоках, интерфейс не подвисает.
  */
 public class ClientFrame extends JFrame {
-    private static final long serialVersionUID = 1L;
-
     private static final int PREVIEW_WIDTH = 480;
     private static final int PREVIEW_HEIGHT = 340;
     private static final Color STATUS_NORMAL = new Color(0x33, 0x33, 0x33);
@@ -61,6 +55,8 @@ public class ClientFrame extends JFrame {
 
     private Path selectedFile;
     private File lastDirectory;
+    private int previewRequest;
+    private boolean sending;
 
     public ClientFrame(String defaultHost, int defaultPort) {
         super("Отправка изображения на сервер");
@@ -71,12 +67,9 @@ public class ClientFrame extends JFrame {
         hostField.setToolTipText("Адрес сервера, например 127.0.0.1");
         portField.setToolTipText("Порт сервера, например 8888");
 
-        String home = System.getProperty("user.home", ".");
-        lastDirectory = new File(home);
-
+        lastDirectory = new File(System.getProperty("user.home", "."));
         setLayout(new BorderLayout());
 
-        // Верхняя строка: адрес и порт сервера.
         JPanel connectionPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         connectionPanel.setBorder(BorderFactory.createEmptyBorder(8, 12, 0, 12));
         connectionPanel.add(new JLabel("Сервер:"));
@@ -85,21 +78,19 @@ public class ClientFrame extends JFrame {
         connectionPanel.add(portField);
         add(connectionPanel, BorderLayout.NORTH);
 
-        // Центр: предпросмотр выбранной картинки.
         previewLabel.setOpaque(true);
         previewLabel.setBackground(Color.WHITE);
         previewLabel.setForeground(new Color(0x77, 0x77, 0x77));
         previewLabel.setPreferredSize(new Dimension(PREVIEW_WIDTH, PREVIEW_HEIGHT));
         previewLabel.setBorder(BorderFactory.createLineBorder(new Color(0xC0, 0xC0, 0xC0)));
 
-        JPanel previewWrapper = new JPanel(new BorderLayout());
-        previewWrapper.setBorder(BorderFactory.createCompoundBorder(
+        JPanel previewPanel = new JPanel(new BorderLayout());
+        previewPanel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createEmptyBorder(4, 12, 4, 12),
                 BorderFactory.createTitledBorder("Предпросмотр")));
-        previewWrapper.add(previewLabel, BorderLayout.CENTER);
-        add(previewWrapper, BorderLayout.CENTER);
+        previewPanel.add(previewLabel, BorderLayout.CENTER);
+        add(previewPanel, BorderLayout.CENTER);
 
-        // Низ: информация о файле, кнопки, прогресс и статус.
         fileInfoLabel.setFont(fileInfoLabel.getFont().deriveFont(Font.PLAIN, 13f));
         fileInfoLabel.setAlignmentX(CENTER_ALIGNMENT);
 
@@ -134,18 +125,8 @@ public class ClientFrame extends JFrame {
         bottomPanel.add(statusLabel);
         add(bottomPanel, BorderLayout.SOUTH);
 
-        chooseButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                chooseFile();
-            }
-        });
-        sendButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                sendFile();
-            }
-        });
+        chooseButton.addActionListener(e -> chooseFile());
+        sendButton.addActionListener(e -> sendFile());
 
         pack();
         setMinimumSize(getSize());
@@ -173,42 +154,56 @@ public class ClientFrame extends JFrame {
         loadPreview(file.toPath());
     }
 
+    /**
+     * Читает и уменьшает картинку в фоновом потоке, а результат показывает
+     * в EDT. Если пользователь успел выбрать другой файл, старый результат
+     * игнорируется.
+     */
     private void loadPreview(Path path) {
+        final int request = ++previewRequest;
+        selectedFile = null;
+        sendButton.setEnabled(false);
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        try {
-            BufferedImage image;
-            try {
-                image = ImageIO.read(path.toFile());
-            } catch (IOException e) {
-                showPreviewError(path, "Не удалось прочитать файл: " + e.getMessage());
-                return;
-            }
-            if (image == null) {
-                showPreviewError(path, "Файл не является изображением поддерживаемого формата (PNG, JPG, GIF, BMP)");
-                return;
-            }
+        fileInfoLabel.setText("Загрузка предпросмотра…");
+        setStatus("Открываю «" + path.getFileName() + "»…", STATUS_NORMAL);
 
-            long size;
-            try {
-                size = Files.size(path);
-            } catch (IOException e) {
-                showPreviewError(path, "Не удалось узнать размер файла: " + e.getMessage());
-                return;
+        new SwingWorker<Preview, Void>() {
+            @Override
+            protected Preview doInBackground() throws Exception {
+                BufferedImage image = ImageIO.read(path.toFile());
+                if (image == null) {
+                    throw new IOException("Файл не является изображением поддерживаемого формата (PNG, JPG, GIF, BMP)");
+                }
+                long size = Files.size(path);
+                BufferedImage preview = ImageSupport.scaleToFit(image, PREVIEW_WIDTH - 20, PREVIEW_HEIGHT - 20);
+                return new Preview(preview, image.getWidth(), image.getHeight(), size);
             }
 
-            BufferedImage preview = ImageSupport.scaleToFit(image, PREVIEW_WIDTH - 20, PREVIEW_HEIGHT - 20);
-            previewLabel.setIcon(new ImageIcon(preview));
-            previewLabel.setText(null);
-
-            selectedFile = path;
-            fileInfoLabel.setText(path.getFileName() + " · " + image.getWidth() + "×" + image.getHeight()
-                    + " · " + ImageSupport.formatSize(size));
-            fileInfoLabel.setToolTipText(path.toAbsolutePath().toString());
-            sendButton.setEnabled(true);
-            setStatus("Файл выбран. Можно отправлять.", STATUS_SUCCESS);
-        } finally {
-            setCursor(Cursor.getDefaultCursor());
-        }
+            @Override
+            protected void done() {
+                if (request != previewRequest) {
+                    return;
+                }
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    Preview preview = get();
+                    selectedFile = path;
+                    previewLabel.setIcon(new ImageIcon(preview.image));
+                    previewLabel.setText(null);
+                    fileInfoLabel.setText(path.getFileName() + " · " + preview.width + "×" + preview.height
+                            + " · " + ImageSupport.formatSize(preview.size));
+                    fileInfoLabel.setToolTipText(path.toAbsolutePath().toString());
+                    sendButton.setEnabled(!sending);
+                    setStatus("Файл выбран. Можно отправлять.", STATUS_SUCCESS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    String reason = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+                    showPreviewError(path, reason);
+                }
+            }
+        }.execute();
     }
 
     private void showPreviewError(Path path, String reason) {
@@ -249,9 +244,9 @@ public class ClientFrame extends JFrame {
         setBusy(true);
         setStatus("Отправка «" + file.getFileName() + "» на " + host + ":" + port + "…", STATUS_NORMAL);
 
-        new SwingWorker<UploadResult, Void>() {
+        new SwingWorker<String, Void>() {
             @Override
-            protected UploadResult doInBackground() throws Exception {
+            protected String doInBackground() throws Exception {
                 return ImageUploader.upload(host, port, file);
             }
 
@@ -259,16 +254,8 @@ public class ClientFrame extends JFrame {
             protected void done() {
                 setBusy(false);
                 try {
-                    UploadResult result = get();
-                    if (result.isSuccess()) {
-                        setStatus("Файл отправлен. Сервер сохранил его как " + result.getMessage(),
-                                STATUS_SUCCESS);
-                    } else {
-                        setStatus("Сервер отклонил файл: " + result.getMessage(), STATUS_ERROR);
-                        JOptionPane.showMessageDialog(ClientFrame.this,
-                                "Сервер отклонил файл:\n" + result.getMessage(),
-                                "Ошибка сервера", JOptionPane.ERROR_MESSAGE);
-                    }
+                    String savedName = get();
+                    setStatus("Файл отправлен. Сервер сохранил его как " + savedName, STATUS_SUCCESS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     setStatus("Отправка прервана.", STATUS_ERROR);
@@ -285,6 +272,7 @@ public class ClientFrame extends JFrame {
     }
 
     private void setBusy(boolean busy) {
+        sending = busy;
         chooseButton.setEnabled(!busy);
         hostField.setEnabled(!busy);
         portField.setEnabled(!busy);
@@ -328,5 +316,20 @@ public class ClientFrame extends JFrame {
         }
         String message = cause.getMessage();
         return message != null && !message.trim().isEmpty() ? message : cause.toString();
+    }
+
+    /** Результат чтения и подготовки предпросмотра. */
+    private static final class Preview {
+        final BufferedImage image;
+        final int width;
+        final int height;
+        final long size;
+
+        Preview(BufferedImage image, int width, int height, long size) {
+            this.image = image;
+            this.width = width;
+            this.height = height;
+            this.size = size;
+        }
     }
 }

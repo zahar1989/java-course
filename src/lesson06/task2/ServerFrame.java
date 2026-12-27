@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
@@ -22,15 +23,16 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.event.ListSelectionListener;
+import javax.swing.SwingWorker;
+import lesson06.common.ImageSupport;
 
 /**
  * Окно сервера: показывает список файлов папки {@code images} и открывает
  * выбранную картинку в новом окне.
  */
 public class ServerFrame extends JFrame implements ImageServer.Listener {
-    private static final long serialVersionUID = 1L;
+    private static final Color STATUS_NORMAL = new Color(0x33, 0x33, 0x33);
+    private static final Color STATUS_ERROR = new Color(0xB0, 0x1C, 0x1C);
 
     private final ImageStorage storage;
     private final DefaultListModel<String> listModel = new DefaultListModel<>();
@@ -40,13 +42,11 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
 
     private ImageServer server;
     private int viewerCounter;
+    private int viewerRequest;
     private boolean updatingList;
 
     public ServerFrame(ImageStorage storage) throws IOException {
         super("Сервер приёма изображений");
-        if (storage == null) {
-            throw new IllegalArgumentException("storage == null");
-        }
         this.storage = storage;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
@@ -74,6 +74,7 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
                 BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(0xD0, 0xD0, 0xD0)),
                 BorderFactory.createEmptyBorder(6, 12, 6, 12)));
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.PLAIN, 12f));
+        statusLabel.setForeground(STATUS_NORMAL);
 
         add(header, BorderLayout.NORTH);
         add(scrollPane, BorderLayout.CENTER);
@@ -81,25 +82,17 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
 
         loadExistingImages();
 
-        fileList.addListSelectionListener(new ListSelectionListener() {
-            @Override
-            public void valueChanged(ListSelectionEvent e) {
-                if (e.getValueIsAdjusting() || updatingList) {
-                    return;
-                }
-                final String name = fileList.getSelectedValue();
-                if (name == null) {
-                    return;
-                }
-                // Снимаем выделение, чтобы тот же файл можно было открыть повторно.
-                SwingUtilities.invokeLater(new Runnable() {
-                    @Override
-                    public void run() {
-                        fileList.clearSelection();
-                    }
-                });
-                openViewer(name);
+        fileList.addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting() || updatingList) {
+                return;
             }
+            String name = fileList.getSelectedValue();
+            if (name == null) {
+                return;
+            }
+            // Снимаем выделение, чтобы тот же файл можно было открыть повторно.
+            SwingUtilities.invokeLater(fileList::clearSelection);
+            openViewer(name);
         });
 
         addWindowListener(new WindowAdapter() {
@@ -117,9 +110,7 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         setLocationRelativeTo(null);
     }
 
-    /**
-     * Запускает сервер на указанном порту. Вызывается один раз после создания окна.
-     */
+    /** Запускает сервер на указанном порту. */
     public void startServer(int port) throws IOException {
         if (server != null) {
             throw new IllegalStateException("Сервер уже запущен");
@@ -146,46 +137,34 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
         updateCount();
     }
 
-    /**
-     * Вызывается из потока-обработчика клиента, поэтому обновление списка
-     * переносится в поток диспетчеризации событий Swing (EDT).
-     */
+    /** Вызывается из потока-обработчика клиента, поэтому обновляем список в EDT. */
     @Override
     public void onImageSaved(final Path file) {
-        SwingUtilities.invokeLater(new Runnable() {
-            @Override
-            public void run() {
-                String name = file.getFileName().toString();
-                updatingList = true;
-                try {
-                    fileList.clearSelection();
-                    // Новые файлы — в начало списка, чтобы свежая картинка была видна сразу.
-                    listModel.add(0, name);
-                } finally {
-                    updatingList = false;
-                }
-                fileList.ensureIndexIsVisible(0);
-                updateCount();
-
-                String sizeText;
-                try {
-                    sizeText = " (" + ImageSupport.formatSize(Files.size(file)) + ")";
-                } catch (IOException e) {
-                    sizeText = "";
-                }
-                setStatus("Принят новый файл: " + name + sizeText, false);
+        SwingUtilities.invokeLater(() -> {
+            String name = file.getFileName().toString();
+            updatingList = true;
+            try {
+                fileList.clearSelection();
+                listModel.add(0, name);
+            } finally {
+                updatingList = false;
             }
+            fileList.ensureIndexIsVisible(0);
+            updateCount();
+
+            String sizeText = "";
+            try {
+                sizeText = " (" + ImageSupport.formatSize(Files.size(file)) + ")";
+            } catch (IOException ignored) {
+                // файл уже сохранён, размер не обязателен
+            }
+            setStatus("Принят новый файл: " + name + sizeText, false);
         });
     }
 
     @Override
     public void onClientError(final String message) {
-        SwingUtilities.invokeLater(new Runnable() {
-            @Override
-            public void run() {
-                setStatus(message, true);
-            }
-        });
+        SwingUtilities.invokeLater(() -> setStatus(message, true));
     }
 
     private void updateCount() {
@@ -194,28 +173,48 @@ public class ServerFrame extends JFrame implements ImageServer.Listener {
 
     private void setStatus(String text, boolean error) {
         statusLabel.setText(text);
-        statusLabel.setForeground(error ? new Color(0xB0, 0x1C, 0x1C) : new Color(0x33, 0x33, 0x33));
+        statusLabel.setForeground(error ? STATUS_ERROR : STATUS_NORMAL);
     }
 
+    /**
+     * Читает картинку в фоновом потоке, чтобы большой файл не подвешивал
+     * интерфейс, и открывает окно просмотра в EDT.
+     */
     private void openViewer(String name) {
-        Path file = storage.getImagesDir().resolve(name);
-        BufferedImage image;
-        try {
-            image = ImageIO.read(file.toFile());
-        } catch (IOException e) {
-            showOpenError(name, "Не удалось прочитать файл: " + e.getMessage());
-            return;
-        }
-        if (image == null) {
-            showOpenError(name, "Файл не является изображением поддерживаемого формата");
-            return;
-        }
-        new ImageViewerFrame(file, image, viewerCounter++).setVisible(true);
-    }
+        final Path file = storage.getImagesDir().resolve(name);
+        final int request = ++viewerRequest;
+        setStatus("Открываю " + name + "…", false);
 
-    private void showOpenError(String name, String reason) {
-        JOptionPane.showMessageDialog(this,
-                "Не удалось открыть «" + name + "»:\n" + reason,
-                "Ошибка", JOptionPane.ERROR_MESSAGE);
+        new SwingWorker<BufferedImage, Void>() {
+            @Override
+            protected BufferedImage doInBackground() throws Exception {
+                BufferedImage image = ImageIO.read(file.toFile());
+                if (image == null) {
+                    throw new IOException("Файл не является изображением поддерживаемого формата");
+                }
+                return image;
+            }
+
+            @Override
+            protected void done() {
+                if (request != viewerRequest) {
+                    return; // пользователь уже выбрал другой файл
+                }
+                try {
+                    BufferedImage image = get();
+                    new ImageViewerFrame(file, image, viewerCounter++).setVisible(true);
+                    setStatus("Открыт файл: " + name, false);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    String reason = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+                    setStatus("Не удалось открыть " + name + ": " + reason, true);
+                    JOptionPane.showMessageDialog(ServerFrame.this,
+                            "Не удалось открыть «" + name + "»:\n" + reason,
+                            "Ошибка", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
     }
 }

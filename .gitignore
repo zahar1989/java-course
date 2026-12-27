@@ -1,7 +1,17 @@
+# Сборка
 out/
-.idea/
 *.class
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# VS Code
 .vscode/
+
+# Файлы, которые создаёт сервер
+images/
+
+# ОС
 Thumbs.db
 .DS_Store
-images/

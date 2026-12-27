@@ -8,11 +8,12 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.file.Path;
-import java.util.Set;
+import lesson06.common.ImageSupport;
+import lesson06.common.Protocol;
 
 /**
- * Обслуживает одного клиента в отдельном потоке: читает заголовок, принимает
- * файл через {@link ImageStorage} и отправляет ответ.
+ * Обслуживает одного клиента в отдельном потоке: читает заголовок,
+ * принимает файл через {@link ImageStorage} и отправляет ответ.
  */
 final class ClientHandler implements Runnable {
     private static final int READ_TIMEOUT_MS = 60_000;
@@ -20,14 +21,11 @@ final class ClientHandler implements Runnable {
     private final Socket socket;
     private final ImageStorage storage;
     private final ImageServer.Listener listener;
-    private final Set<Socket> activeSockets;
 
-    ClientHandler(Socket socket, ImageStorage storage, ImageServer.Listener listener,
-                  Set<Socket> activeSockets) {
+    ClientHandler(Socket socket, ImageStorage storage, ImageServer.Listener listener) {
         this.socket = socket;
         this.storage = storage;
         this.listener = listener;
-        this.activeSockets = activeSockets;
     }
 
     @Override
@@ -38,62 +36,68 @@ final class ClientHandler implements Runnable {
             DataInputStream in = new DataInputStream(new BufferedInputStream(client.getInputStream()));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(client.getOutputStream()));
 
-            FileHeader header;
+            String fileName;
+            long size;
             try {
-                header = Protocol.readHeader(in);
+                fileName = in.readUTF();
+                size = in.readLong();
             } catch (IOException e) {
-                // Клиент закрыл соединение или прислал мусор вместо заголовка —
-                // отвечать уже некуда (или протокол нарушен).
                 listener.onClientError("Клиент " + remote + ": не удалось прочитать заголовок ("
                         + e.getMessage() + ")");
                 return;
             }
 
-            String validationError = validateHeader(header);
-            if (validationError != null) {
-                Protocol.writeStatus(out, Protocol.ERROR, validationError);
+            String error = checkHeader(fileName, size);
+            if (error != null) {
+                sendStatus(out, Protocol.ERROR, error);
                 return;
             }
 
-            // Разрешаем передачу байт только после проверки заголовка:
-            // клиент не потратит трафик на файл, который сервер всё равно отклонит.
-            Protocol.writeStatus(out, Protocol.READY, "Можно передавать файл");
+            // Байты файла принимаем только после проверки заголовка.
+            sendStatus(out, Protocol.READY, "Можно передавать файл");
 
             try {
-                Path saved = storage.save(in, header.getFileSize());
-                Protocol.writeStatus(out, Protocol.OK, saved.getFileName().toString());
+                Path saved = storage.save(in, size);
+                sendStatus(out, Protocol.OK, saved.getFileName().toString());
                 listener.onImageSaved(saved);
-            } catch (InvalidImageException e) {
-                Protocol.writeStatus(out, Protocol.ERROR, e.getMessage());
-                listener.onClientError("Клиент " + remote + " (файл "
-                        + header.getFileName() + "): " + e.getMessage());
             } catch (EOFException e) {
                 listener.onClientError("Клиент " + remote + " оборвал передачу: файл пришёл не полностью");
                 try {
-                    Protocol.writeStatus(out, Protocol.ERROR, "Файл передан не полностью");
+                    sendStatus(out, Protocol.ERROR, "Файл передан не полностью");
                 } catch (IOException ignored) {
                     // клиент уже отключился
                 }
+            } catch (IOException e) {
+                String message = e.getMessage() != null ? e.getMessage() : "Не удалось сохранить файл";
+                try {
+                    sendStatus(out, Protocol.ERROR, message);
+                } catch (IOException ignored) {
+                    // клиент уже отключился
+                }
+                listener.onClientError("Клиент " + remote + " (файл " + fileName + "): " + message);
             }
         } catch (IOException e) {
             listener.onClientError("Ошибка при обслуживании клиента " + remote + ": " + e.getMessage());
-        } finally {
-            activeSockets.remove(socket);
         }
     }
 
-    private static String validateHeader(FileHeader header) {
-        String name = header.getFileName();
-        if (name == null || name.trim().isEmpty()) {
+    private static String checkHeader(String fileName, long size) {
+        if (fileName == null || fileName.trim().isEmpty()) {
             return "Не указано имя файла";
         }
-        if (header.getFileSize() <= 0) {
+        if (size <= 0) {
             return "Файл пуст";
         }
-        if (header.getFileSize() > Protocol.MAX_IMAGE_SIZE) {
+        if (size > Protocol.MAX_IMAGE_SIZE) {
             return "Файл слишком большой: максимум "
                     + ImageSupport.formatSize(Protocol.MAX_IMAGE_SIZE);
         }
         return null;
+    }
+
+    private static void sendStatus(DataOutputStream out, String status, String message) throws IOException {
+        out.writeUTF(status);
+        out.writeUTF(message);
+        out.flush();
     }
 }

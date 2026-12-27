@@ -1,4 +1,4 @@
-package lesson06.task2;
+package lesson06.common;
 
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -13,7 +13,7 @@ public final class ImageSupport {
     }
 
     /**
-     * Форматирует размер файла в понятном виде: «512 Б», «1,5 КБ», «2,3 МБ».
+     * Размер файла в понятном виде: «512 Б», «1.5 КБ», «2.3 МБ».
      */
     public static String formatSize(long bytes) {
         if (bytes < 1024) {
@@ -27,14 +27,12 @@ public final class ImageSupport {
         if (mb < 1024) {
             return String.format(Locale.ROOT, "%.1f МБ", mb);
         }
-        double gb = mb / 1024.0;
-        return String.format(Locale.ROOT, "%.2f ГБ", gb);
+        return String.format(Locale.ROOT, "%.2f ГБ", mb / 1024.0);
     }
 
     /**
-     * Уменьшает изображение так, чтобы оно поместилось в прямоугольник
-     * {@code maxWidth × maxHeight}, сохраняя пропорции. Маленькие изображения
-     * не увеличиваются.
+     * Уменьшает картинку под размеры maxWidth x maxHeight с сохранением
+     * пропорций. Маленькие изображения не увеличиваются.
      */
     public static BufferedImage scaleToFit(BufferedImage source, int maxWidth, int maxHeight) {
         if (source == null) {
@@ -55,10 +53,8 @@ public final class ImageSupport {
         BufferedImage result = new BufferedImage(newWidth, newHeight, type);
         Graphics2D g = result.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.setRenderingHint(RenderingHints.KEY_RENDERING,
-                    RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             g.drawImage(source, 0, 0, newWidth, newHeight, null);
         } finally {
             g.dispose();

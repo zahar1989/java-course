@@ -1,32 +1,23 @@
 package lesson06.task2;
 
-import java.io.Closeable;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Path;
-import java.util.Collections;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Многопоточный TCP-сервер приёма изображений.
  *
- * <p>Отдельный поток-«приёмник» ждёт подключения в {@code accept()}.
- * Каждый принятый клиент передаётся в пул потоков, поэтому несколько
- * клиентов могут отправлять файлы одновременно и не ждут друг друга.</p>
+ * <p>Отдельный поток ждёт подключения в {@code accept()}, а каждый клиент
+ * обслуживается своей задачей в пуле потоков — несколько клиентов могут
+ * отправлять файлы одновременно.</p>
  */
 public class ImageServer implements AutoCloseable {
-    /**
-     * Слушатель событий сервера. Вызывается из фоновых потоков сервера,
-     * поэтому Swing-интерфейс должен сам переносить обновления в EDT.
-     */
+    /** События сервера; вызываются из фоновых потоков. */
     public interface Listener {
         void onImageSaved(Path file);
 
@@ -46,17 +37,19 @@ public class ImageServer implements AutoCloseable {
     private final int requestedPort;
     private final ImageStorage storage;
     private final Listener listener;
-    private final ExecutorService clientPool;
-    private final Set<Socket> activeSockets =
-            Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
+    private final ExecutorService clients = Executors.newCachedThreadPool(r -> {
+        Thread thread = new Thread(r, "image-client");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
     private Thread acceptThread;
 
     /**
-     * @param port    порт для прослушивания; {@code 0} — выбрать свободный порт автоматически
-     * @param storage хранилище принятых файлов
+     * @param port     порт для прослушивания; {@code 0} — любой свободный порт
+     * @param storage  хранилище принятых файлов
      * @param listener слушатель событий; может быть {@code null}
      */
     public ImageServer(int port, ImageStorage storage, Listener listener) {
@@ -69,22 +62,9 @@ public class ImageServer implements AutoCloseable {
         this.requestedPort = port;
         this.storage = storage;
         this.listener = listener != null ? listener : NO_OP_LISTENER;
-        this.clientPool = Executors.newCachedThreadPool(new ThreadFactory() {
-            private final AtomicInteger counter = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable task) {
-                Thread thread = new Thread(task, "image-client-" + counter.incrementAndGet());
-                thread.setDaemon(true);
-                return thread;
-            }
-        });
     }
 
-    /**
-     * Занимает порт и запускает фоновый поток, принимающий подключения.
-     * Метод не блокирует вызывающий поток.
-     */
+    /** Занимает порт и запускает фоновый поток приёма подключений. */
     public void start() throws IOException {
         if (running) {
             throw new IllegalStateException("Сервер уже запущен");
@@ -97,42 +77,41 @@ public class ImageServer implements AutoCloseable {
             try {
                 socket.close();
             } catch (IOException ignored) {
-                // нечего делать
+                // нечего закрывать
             }
             throw e;
         }
         serverSocket = socket;
         running = true;
-        acceptThread = new Thread(this::acceptLoop, "image-server-accept");
+        acceptThread = new Thread(this::acceptClients, "image-server-accept");
         acceptThread.setDaemon(true);
         acceptThread.start();
     }
 
-    private void acceptLoop() {
+    private void acceptClients() {
         while (running) {
-            final Socket client;
+            Socket socket;
             try {
-                client = serverSocket.accept();
+                socket = serverSocket.accept();
             } catch (IOException e) {
                 if (running) {
-                    listener.onClientError("Ошибка accept(): " + e.getMessage());
+                    listener.onClientError("Ошибка сервера: " + e.getMessage());
                 }
                 break;
             }
-            activeSockets.add(client);
             try {
-                clientPool.execute(new ClientHandler(client, storage, listener, activeSockets));
+                clients.execute(new ClientHandler(socket, storage, listener));
             } catch (RejectedExecutionException e) {
-                activeSockets.remove(client);
-                closeQuietly(client);
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // сервер уже останавливается
+                }
             }
         }
     }
 
-    /**
-     * Фактический порт сервера. Если сервер создан с портом {@code 0},
-     * после {@link #start()} здесь будет выбранный системой свободный порт.
-     */
+    /** Фактический порт сервера (удобно при запуске с портом {@code 0}). */
     public int getPort() {
         ServerSocket socket = serverSocket;
         return socket != null ? socket.getLocalPort() : requestedPort;
@@ -146,22 +125,19 @@ public class ImageServer implements AutoCloseable {
         return running;
     }
 
-    /**
-     * Останавливает сервер: закрывает слушающий сокет, обрывает активные
-     * соединения и завершает пул потоков.
-     */
+    /** Останавливает сервер: закрывает слушающий сокет и пул потоков. */
     @Override
     public void close() {
         running = false;
         ServerSocket socket = serverSocket;
         if (socket != null) {
-            closeQuietly(socket);
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // уже закрыт
+            }
         }
-        for (Socket client : activeSockets) {
-            closeQuietly(client);
-        }
-        activeSockets.clear();
-        clientPool.shutdownNow();
+        clients.shutdownNow();
         Thread thread = acceptThread;
         if (thread != null && thread != Thread.currentThread()) {
             try {
@@ -169,14 +145,6 @@ public class ImageServer implements AutoCloseable {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        }
-    }
-
-    private static void closeQuietly(Closeable closeable) {
-        try {
-            closeable.close();
-        } catch (IOException ignored) {
-            // закрываем в фоне, ошибка закрытия не важна
         }
     }
 }
